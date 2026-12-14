@@ -8,34 +8,20 @@ Her 30 dakikada bir şunları kontrol eder, yeni bir şey varsa mail atar:
 
 Ücretsizdir ve GitHub Actions üzerinde çalışır. Bilgisayarın açık olması gerekmez.
 
-## Kurulum (yaklaşık 10 dakika)
+## Kurulum
 
-### 1. Mail gönderecek hesap için uygulama şifresi
-Gmail önerilir. Outlook.com hesapları artık basit SMTP şifresiyle mail göndermeye izin vermiyor.
+Şifre ya da ayar gerekmez. Bildirimler GitHub üzerinden gelir: yeni bir şey olunca depoda bir
+**issue** açılır ve depo sahibi etiketlenir. GitHub da bunu, GitHub hesabındaki e-posta adresine mail olarak gönderir.
 
-1. Gönderici Gmail hesabında 2 adımlı doğrulamayı aç.
-2. https://myaccount.google.com/apppasswords adresine gir, bir uygulama şifresi oluştur (16 harf).
+1. Maillerin gelmesi için https://github.com/settings/notifications sayfasında
+   **Participating, @mentions and custom** bölümünde **Email** seçili olmalı (varsayılan olarak açıktır).
+2. Maillerin gideceği adres https://github.com/settings/emails sayfasındaki birincil adrestir.
+3. Depo → **Actions → Duyuru takip → Run workflow** ile ilk çalıştırmayı yap.
+   "Duyuru takibi başladı" başlıklı bir issue açılır ve mail gelir.
 
-Bildirimler istediğin adrese (Outlook dahil) gidebilir. Sadece *gönderen* hesap Gmail olmalı.
-
-### 2. GitHub deposu
-1. GitHub'da yeni bir depo oluştur (ör. `duyuru-takip`). **Public** seçersen Actions dakikaları sınırsızdır.
-2. Bu klasördeki dosyaları (`takip.py`, `.github/workflows/takip.yml`) depoya yükle.
-
-### 3. Secret'lar
-Depo → **Settings → Secrets and variables → Actions → New repository secret**:
-
-| Ad | Değer |
-|---|---|
-| `SMTP_USER` | gönderen Gmail adresi |
-| `SMTP_PASS` | 1. adımdaki 16 harflik uygulama şifresi |
-| `MAIL_TO` | bildirimin gideceği adres (birden fazlaysa virgülle ayır) |
-
-(Gmail dışında bir sağlayıcı için `SMTP_HOST` ve `SMTP_PORT` de eklenebilir.)
-
-### 4. İlk çalıştırma
-Depo → **Actions → Duyuru takip → Run workflow**. Birkaç dakika içinde "Duyuru takibi başladı"
-maili gelmeli. Sonrasında sadece yeni bir şey olduğunda mail gelir.
+### İsteğe bağlı: doğrudan SMTP ile mail
+Depo → Settings → Secrets and variables → Actions sayfasında `SMTP_USER`, `SMTP_PASS` ve `MAIL_TO`
+secret'ları tanımlanırsa issue yerine doğrudan mail gönderilir. Gmail için uygulama şifresi gerekir.
 
 ## Notlar
 - GitHub zamanlanmış işleri bazen 5–15 dk gecikmeli çalıştırır.

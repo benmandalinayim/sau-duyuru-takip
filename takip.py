@@ -8,7 +8,8 @@ Sakarya Üniversitesi Endüstri Mühendisliği duyuru + ÜMDE firma listesi taki
 Durum bilgisi state.json dosyasında tutulur. İlk çalıştırmada mevcut her şey "görüldü" sayılır
 ve sadece "takip başladı" maili gönderilir.
 
-Gereken ortam değişkenleri (GitHub Secrets):
+Bildirim: varsayılan olarak GitHub'da issue açılır ve GitHub depo sahibine e-posta gönderir
+(hiçbir ayar gerekmez). İstenirse doğrudan SMTP ile mail için şu GitHub Secrets eklenebilir:
   SMTP_USER  -> mail gönderecek hesap (ör. ornek@gmail.com)
   SMTP_PASS  -> o hesabın "uygulama şifresi"
   MAIL_TO    -> bildirimin gideceği adres(ler), virgülle ayrılabilir
@@ -106,12 +107,34 @@ def ekleri_cek(soup: BeautifulSoup) -> dict:
     return ekler
 
 
+def github_issue_ac(konu: str, govde: str) -> bool:
+    """Depoda issue açar ve sahibini etiketler; GitHub bunu sahibine e-posta ile bildirir."""
+    token = os.environ.get("GITHUB_TOKEN")
+    depo = os.environ.get("GITHUB_REPOSITORY")
+    sahip = os.environ.get("GITHUB_REPOSITORY_OWNER")
+    if not (token and depo):
+        return False
+    etiket = f"@{sahip}\n\n" if sahip else ""
+    r = requests.post(
+        f"https://api.github.com/repos/{depo}/issues",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        json={"title": konu, "body": etiket + govde},
+        timeout=30,
+    )
+    r.raise_for_status()
+    print("Issue açıldı:", r.json().get("html_url"))
+    return True
+
+
 def mail_gonder(konu: str, govde: str) -> None:
     kullanici = os.environ.get("SMTP_USER")
     sifre = os.environ.get("SMTP_PASS")
     alici = os.environ.get("MAIL_TO")
     if not (kullanici and sifre and alici):
-        print("!! SMTP_USER / SMTP_PASS / MAIL_TO tanımlı değil, mail atılmadı. İçerik:\n")
+        # SMTP ayarı yoksa: GitHub'da issue aç, GitHub sahibine mail atar.
+        if github_issue_ac(konu, govde):
+            return
+        print("!! Bildirim gönderilemedi (SMTP de GitHub token da yok). İçerik:\n")
         print(konu + "\n" + govde)
         return
     msg = MIMEText(govde, "plain", "utf-8")

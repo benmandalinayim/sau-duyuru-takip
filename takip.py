@@ -26,6 +26,9 @@ from email.mime.text import MIMEText
 from pathlib import Path
 from urllib.parse import urljoin
 
+import io
+
+import pdfplumber
 import requests
 from bs4 import BeautifulSoup
 
@@ -126,6 +129,29 @@ def github_issue_ac(konu: str, govde: str) -> bool:
     return True
 
 
+def pdf_satirlari(url: str) -> list:
+    """PDF ekini indirip satırlarını çıkarır. Tablo varsa her tablo satırı tek satır olur."""
+    r = requests.get(url, headers=HEADERS, timeout=60)
+    r.raise_for_status()
+    satirlar = []
+    with pdfplumber.open(io.BytesIO(r.content)) as pdf:
+        for sayfa in pdf.pages:
+            tablolar = sayfa.extract_tables()
+            if tablolar:
+                for tablo in tablolar:
+                    for satir in tablo:
+                        hucreler = [temizle(h or "") for h in satir]
+                        hucreler = [h for h in hucreler if h]
+                        if hucreler:
+                            satirlar.append(" | ".join(hucreler))
+            else:
+                for satir in (sayfa.extract_text() or "").split("\n"):
+                    satir = temizle(satir)
+                    if len(satir) >= 2:
+                        satirlar.append(satir)
+    return list(dict.fromkeys(satirlar))
+
+
 def mail_gonder(konu: str, govde: str) -> None:
     kullanici = os.environ.get("SMTP_USER")
     sifre = os.environ.get("SMTP_PASS")
@@ -190,22 +216,38 @@ def main() -> int:
     eski_anahtarlar = set(state["firma_satir_anahtarlari"])
     eski_ekler = set(state["firma_ekleri"])
 
-    if not ilk_calisma:
+    # PDF eklerinin içindeki satırlar (firma listesi genelde PDF olarak paylaşılıyor)
+    pdf_hatasi = False
+    for url in ekler:
+        if url.split("?")[0].lower().endswith(".pdf"):
+            try:
+                satirlar += [s for s in pdf_satirlari(url) if s not in satirlar]
+            except Exception as e:  # indirme/okuma hatasında eski kayıtları silme
+                print("!! PDF okunamadı:", url, e)
+                pdf_hatasi = True
+
+    # PDF okuma özelliği sonradan eklendi: ilk seferde PDF içeriğini sessizce kaydet
+    pdf_ilk_kez = not state.get("pdf_okuma")
+    state["pdf_okuma"] = True
+
+    if not ilk_calisma and not pdf_ilk_kez:
         yeni_satirlar = [s for s in satirlar if anahtar(s) not in eski_anahtarlar]
         yeni_ekler = {u: t for u, t in ekler.items() if u not in eski_ekler}
-        if firma_url_degisti:
-            bolumler.append(
-                "FİRMA TAKİBİ YENİ DUYURUYA GEÇTİ:\n" + state["firma_url"]
-            )
-        elif yeni_satirlar or yeni_ekler:
-            parca = "FİRMA LİSTESİNDE DEĞİŞİKLİK:\n" + state["firma_url"] + "\n"
+        if firma_url_degisti or yeni_satirlar or yeni_ekler:
+            if firma_url_degisti:
+                parca = "FİRMA TAKİBİ YENİ DUYURUYA GEÇTİ:\n" + state["firma_url"] + "\n"
+            else:
+                parca = "FİRMA LİSTESİNDE DEĞİŞİKLİK:\n" + state["firma_url"] + "\n"
             if yeni_satirlar:
-                parca += "\nYeni eklenen satırlar:\n" + "\n".join(f"• {s}" for s in yeni_satirlar)
+                parca += "\nYeni eklenen firmalar / satırlar:\n" + "\n".join(f"• {s}" for s in yeni_satirlar)
             if yeni_ekler:
                 parca += "\n\nYeni ek dosyalar:\n" + "\n".join(f"• {t}: {u}" for u, t in yeni_ekler.items())
             bolumler.append(parca)
 
-    state["firma_satir_anahtarlari"] = sorted({anahtar(s) for s in satirlar})
+    yeni_anahtarlar = {anahtar(s) for s in satirlar}
+    if pdf_hatasi:
+        yeni_anahtarlar |= eski_anahtarlar
+    state["firma_satir_anahtarlari"] = sorted(yeni_anahtarlar)
     state["firma_ekleri"] = sorted(ekler)
     state["son_kontrol"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 

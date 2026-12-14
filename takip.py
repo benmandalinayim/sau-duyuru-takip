@@ -1,0 +1,215 @@
+"""
+Sakarya Üniversitesi Endüstri Mühendisliği duyuru + ÜMDE firma listesi takipçisi.
+
+- Duyuru listesinde yeni bir duyuru çıkınca mail atar.
+- Firma duyurusunun sayfasına yeni bir satır (firma) ya da yeni bir ek dosya eklenince mail atar.
+- Yeni "firma başvuruları" duyurusu yayınlanırsa takip otomatik olarak o duyuruya geçer.
+
+Durum bilgisi state.json dosyasında tutulur. İlk çalıştırmada mevcut her şey "görüldü" sayılır
+ve sadece "takip başladı" maili gönderilir.
+
+Gereken ortam değişkenleri (GitHub Secrets):
+  SMTP_USER  -> mail gönderecek hesap (ör. ornek@gmail.com)
+  SMTP_PASS  -> o hesabın "uygulama şifresi"
+  MAIL_TO    -> bildirimin gideceği adres(ler), virgülle ayrılabilir
+İsteğe bağlı: SMTP_HOST (varsayılan smtp.gmail.com), SMTP_PORT (varsayılan 587)
+"""
+
+import json
+import os
+import re
+import smtplib
+import sys
+from datetime import datetime, timezone
+from email.mime.text import MIMEText
+from pathlib import Path
+from urllib.parse import urljoin
+
+import requests
+from bs4 import BeautifulSoup
+
+BASE = "https://ie.sakarya.edu.tr"
+DUYURU_LISTE_URL = BASE + "/tr/duyuru/goruntule/liste/62810/1"
+FIRMA_URL_VARSAYILAN = (
+    BASE + "/tr/duyuru/goster/164197/2026-2027-bahar-yariyili-umde-firma-basvurulari-guncel-12-12-2026"
+)
+# Bu ifadeye uyan yeni bir duyuru çıkarsa, firma takibi o duyuruya geçer.
+FIRMA_DUYURU_DESENI = re.compile(r"firma\s+ba[şs]vuru", re.IGNORECASE)
+
+STATE_FILE = Path(__file__).with_name("state.json")
+HEADERS = {"User-Agent": "Mozilla/5.0 (duyuru-takip)"}
+EK_UZANTILARI = (".pdf", ".xls", ".xlsx", ".doc", ".docx", ".zip", ".rar", ".ppt", ".pptx")
+
+
+# ---------------------------------------------------------------- yardımcılar
+def sayfa_getir(url: str) -> BeautifulSoup:
+    r = requests.get(url, headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    r.encoding = r.apparent_encoding or "utf-8"
+    return BeautifulSoup(r.text, "html.parser")
+
+
+def temizle(metin: str) -> str:
+    return re.sub(r"\s+", " ", metin).strip()
+
+
+def duyurulari_cek(soup: BeautifulSoup) -> dict:
+    """Sayfadaki tüm /duyuru/goster/<id>/ linklerini {id: {baslik, url}} olarak döner."""
+    duyurular = {}
+    for a in soup.find_all("a", href=True):
+        m = re.search(r"/duyuru/goster/(\d+)", a["href"])
+        if not m:
+            continue
+        did = m.group(1)
+        baslik = temizle(a.get_text(" "))
+        url = urljoin(BASE, a["href"])
+        # Aynı duyuruya birden çok link olabilir (resim, "devamı" vb.); en uzun başlığı tut.
+        if did not in duyurular or len(baslik) > len(duyurular[did]["baslik"]):
+            duyurular[did] = {"baslik": baslik or url, "url": url}
+    return duyurular
+
+
+def icerik_satirlari(soup: BeautifulSoup) -> list:
+    """Sayfanın metnini satır satır çıkarır (menü, script vb. hariç).
+    Tablo varsa her satırı tek satır olarak alır."""
+    for etiket in soup(["script", "style", "noscript", "header", "footer", "nav", "form"]):
+        etiket.decompose()
+    govde = soup.body or soup
+    satirlar = []
+    for tr in govde.find_all("tr"):
+        hucreler = [temizle(td.get_text(" ")) for td in tr.find_all(["td", "th"])]
+        hucreler = [h for h in hucreler if h]
+        if hucreler:
+            satirlar.append(" | ".join(hucreler))
+        tr.decompose()
+    for satir in govde.get_text("\n").split("\n"):
+        satir = temizle(satir)
+        if len(satir) >= 2:
+            satirlar.append(satir)
+    # sırayı koruyarak tekrarları at
+    return list(dict.fromkeys(satirlar))
+
+
+def anahtar(satir: str) -> str:
+    """Karşılaştırma anahtarı: rakamlar yok sayılır, böylece 'Okunma: 532' -> 'Okunma: 533'
+    gibi sayaç değişimleri yanlış alarm üretmez."""
+    return re.sub(r"\d+", "#", satir.lower())
+
+
+def ekleri_cek(soup: BeautifulSoup) -> dict:
+    ekler = {}
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        yol = href.split("?")[0].lower()
+        if yol.endswith(EK_UZANTILARI) or "/dosya/" in yol or "download" in yol:
+            ekler[urljoin(BASE, href)] = temizle(a.get_text(" ")) or href
+    return ekler
+
+
+def mail_gonder(konu: str, govde: str) -> None:
+    kullanici = os.environ.get("SMTP_USER")
+    sifre = os.environ.get("SMTP_PASS")
+    alici = os.environ.get("MAIL_TO")
+    if not (kullanici and sifre and alici):
+        print("!! SMTP_USER / SMTP_PASS / MAIL_TO tanımlı değil, mail atılmadı. İçerik:\n")
+        print(konu + "\n" + govde)
+        return
+    msg = MIMEText(govde, "plain", "utf-8")
+    msg["Subject"] = konu
+    msg["From"] = kullanici
+    msg["To"] = alici
+    host = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+    port = int(os.environ.get("SMTP_PORT") or 587)
+    with smtplib.SMTP(host, port, timeout=30) as s:
+        s.starttls()
+        s.login(kullanici, sifre)
+        s.sendmail(kullanici, [x.strip() for x in alici.split(",")], msg.as_string())
+    print("Mail gönderildi:", konu)
+
+
+# ---------------------------------------------------------------- ana akış
+def main() -> int:
+    ilk_calisma = not STATE_FILE.exists()
+    state = json.loads(STATE_FILE.read_text("utf-8")) if not ilk_calisma else {}
+    state.setdefault("duyuru_idleri", [])
+    state.setdefault("firma_url", FIRMA_URL_VARSAYILAN)
+    state.setdefault("firma_satir_anahtarlari", [])
+    state.setdefault("firma_ekleri", [])
+
+    bolumler = []  # mail içeriği parçaları
+
+    # 1) Duyuru listesi
+    duyurular = duyurulari_cek(sayfa_getir(DUYURU_LISTE_URL))
+    if not duyurular:
+        raise RuntimeError("Duyuru listesinde hiç duyuru linki bulunamadı; site yapısı değişmiş olabilir.")
+    gorulen = set(state["duyuru_idleri"])
+    yeni_duyurular = [(i, d) for i, d in duyurular.items() if i not in gorulen]
+    yeni_duyurular.sort(key=lambda x: int(x[0]), reverse=True)
+
+    if yeni_duyurular and not ilk_calisma:
+        satirlar = [f"• {d['baslik']}\n  {d['url']}" for _, d in yeni_duyurular]
+        bolumler.append("YENİ DUYURU(LAR):\n\n" + "\n\n".join(satirlar))
+
+    # Yeni bir "firma başvuruları" duyurusu çıktıysa takibi ona taşı
+    firma_url_degisti = False
+    for _, d in ([] if ilk_calisma else yeni_duyurular):
+        if FIRMA_DUYURU_DESENI.search(d["baslik"]) and d["url"] != state["firma_url"]:
+            state["firma_url"] = d["url"]
+            firma_url_degisti = True
+            break
+
+    state["duyuru_idleri"] = sorted(gorulen | set(duyurular), key=int)
+
+    # 2) Firma listesi duyurusu
+    firma_soup = sayfa_getir(state["firma_url"])
+    ekler = ekleri_cek(firma_soup)
+    satirlar = icerik_satirlari(firma_soup)
+    eski_anahtarlar = set(state["firma_satir_anahtarlari"])
+    eski_ekler = set(state["firma_ekleri"])
+
+    if not ilk_calisma:
+        yeni_satirlar = [s for s in satirlar if anahtar(s) not in eski_anahtarlar]
+        yeni_ekler = {u: t for u, t in ekler.items() if u not in eski_ekler}
+        if firma_url_degisti:
+            bolumler.append(
+                "FİRMA TAKİBİ YENİ DUYURUYA GEÇTİ:\n" + state["firma_url"]
+            )
+        elif yeni_satirlar or yeni_ekler:
+            parca = "FİRMA LİSTESİNDE DEĞİŞİKLİK:\n" + state["firma_url"] + "\n"
+            if yeni_satirlar:
+                parca += "\nYeni eklenen satırlar:\n" + "\n".join(f"• {s}" for s in yeni_satirlar)
+            if yeni_ekler:
+                parca += "\n\nYeni ek dosyalar:\n" + "\n".join(f"• {t}: {u}" for u, t in yeni_ekler.items())
+            bolumler.append(parca)
+
+    state["firma_satir_anahtarlari"] = sorted({anahtar(s) for s in satirlar})
+    state["firma_ekleri"] = sorted(ekler)
+    state["son_kontrol"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    # 3) Bildirim
+    if ilk_calisma:
+        mail_gonder(
+            "[SAÜ EM] Duyuru takibi başladı",
+            f"Takip başladı. Şu an {len(duyurular)} duyuru ve firma sayfasında "
+            f"{len(satirlar)} satır / {len(ekler)} ek görüldü.\n"
+            f"Bundan sonra yeni bir şey çıkınca mail gelecek.\n\n"
+            f"Duyurular: {DUYURU_LISTE_URL}\nFirma listesi: {state['firma_url']}",
+        )
+    elif bolumler:
+        konu = "[SAÜ EM] "
+        if yeni_duyurular:
+            konu += f"{len(yeni_duyurular)} yeni duyuru"
+            if len(bolumler) > 1 or firma_url_degisti:
+                konu += " + firma listesi"
+        else:
+            konu += "Firma listesi güncellendi"
+        mail_gonder(konu, "\n\n" + ("\n\n" + "-" * 40 + "\n\n").join(bolumler))
+    else:
+        print("Yeni bir şey yok.")
+
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=1), "utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

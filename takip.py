@@ -38,7 +38,8 @@ FIRMA_URL_VARSAYILAN = (
     BASE + "/tr/duyuru/goster/164197/2026-2027-bahar-yariyili-umde-firma-basvurulari-guncel-12-12-2026"
 )
 # Bu ifadeye uyan yeni bir duyuru çıkarsa, firma takibi o duyuruya geçer.
-FIRMA_DUYURU_DESENI = re.compile(r"firma\s+ba[şs]vuru", re.IGNORECASE)
+# Sadece ana (güncellenmiş) firma listesi duyuruları; "yeni firma: X" gibi tekil duyurular hariç.
+FIRMA_DUYURU_DESENI = re.compile(r"firma[\s-]+ba[şs]vuru.*g[üu]ncel", re.IGNORECASE)
 
 STATE_FILE = Path(__file__).with_name("state.json")
 HEADERS = {"User-Agent": "Mozilla/5.0 (duyuru-takip)"}
@@ -65,7 +66,12 @@ def duyurulari_cek(soup: BeautifulSoup) -> dict:
         if not m:
             continue
         did = m.group(1)
-        baslik = temizle(a.get_text(" "))
+        baslik = temizle(a.get_text(" ")) or temizle(a.get("title") or "")
+        if not baslik:
+            # Link metni boşsa başlığı adresteki açıklamadan üret
+            slug = a["href"].rstrip("/").split("/")[-1]
+            if not slug.isdigit():
+                baslik = slug.replace("-", " ").capitalize()
         url = urljoin(BASE, a["href"])
         # Aynı duyuruya birden çok link olabilir (resim, "devamı" vb.); en uzun başlığı tut.
         if did not in duyurular or len(baslik) > len(duyurular[did]["baslik"]):
@@ -202,7 +208,7 @@ def main() -> int:
     # Yeni bir "firma başvuruları" duyurusu çıktıysa takibi ona taşı
     firma_url_degisti = False
     for _, d in ([] if ilk_calisma else yeni_duyurular):
-        if FIRMA_DUYURU_DESENI.search(d["baslik"]) and d["url"] != state["firma_url"]:
+        if FIRMA_DUYURU_DESENI.search(d["baslik"] + " " + d["url"]) and d["url"] != state["firma_url"]:
             state["firma_url"] = d["url"]
             firma_url_degisti = True
             break

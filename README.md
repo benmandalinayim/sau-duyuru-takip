@@ -1,6 +1,6 @@
 # SAÜ Endüstri Müh. duyuru + ÜMDE firma takibi
 
-Her 30 dakikada bir şunları kontrol eder, yeni bir şey varsa mail atar:
+Her 10 dakikada bir şunları kontrol eder, yeni bir şey varsa mail atar:
 
 - **Duyurular:** https://ie.sakarya.edu.tr/tr/duyuru/goruntule/liste/62810/1 sayfasına yeni duyuru eklenince
 - **ÜMDE firma listesi:** firma duyurusuna ya da ekteki PDF firma listesine yeni firma eklenince (mailde yeni firmalar yazar)
@@ -30,5 +30,5 @@ secret'ları tanımlanırsa issue yerine doğrudan mail gönderilir. Gmail için
 - Actions'ta çalıştırma kırmızı (hatalı) görünürse ve hata sayfaya ulaşamamakla ilgiliyse, üniversite sitesi
   yurt dışı (GitHub) sunucularını engelliyor olabilir. Bu durumda aynı betik kendi bilgisayarında da
   çalışır: `pip install requests beautifulsoup4 pdfplumber`, ortam değişkenlerini ayarla, `python takip.py` komutunu
-  Windows Görev Zamanlayıcı ile 30 dakikada bir çalıştır.
+  Windows Görev Zamanlayıcı ile 10 dakikada bir çalıştır.
 - Hatalı çalıştırmaları GitHub kendisi de mail ile bildirir. Yani sistem bozulursa da haberin olur.

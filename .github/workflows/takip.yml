@@ -2,7 +2,7 @@ name: Duyuru takip
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # her 30 dakikada bir
+    - cron: "*/10 * * * *"   # her 10 dakikada bir
   workflow_dispatch:          # Actions sekmesinden elle çalıştırmak için
 
 permissions:

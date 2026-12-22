@@ -197,6 +197,9 @@ def main() -> int:
     duyurular = duyurulari_cek(sayfa_getir(DUYURU_LISTE_URL))
     if not duyurular:
         raise RuntimeError("Duyuru listesinde hiç duyuru linki bulunamadı; site yapısı değişmiş olabilir.")
+    print(f"Duyuru sayfasında {len(duyurular)} duyuru görüldü:")
+    for i in sorted(duyurular, key=int, reverse=True):
+        print(f"  {i}  {duyurular[i]['baslik'][:90]}")
     gorulen = set(state["duyuru_idleri"])
     yeni_duyurular = [(i, d) for i, d in duyurular.items() if i not in gorulen]
     yeni_duyurular.sort(key=lambda x: int(x[0]), reverse=True)

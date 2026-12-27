@@ -21,6 +21,7 @@ import os
 import re
 import smtplib
 import sys
+import time
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -48,8 +49,16 @@ EK_UZANTILARI = (".pdf", ".xls", ".xlsx", ".doc", ".docx", ".zip", ".rar", ".ppt
 
 # ---------------------------------------------------------------- yardımcılar
 def sayfa_getir(url: str) -> BeautifulSoup:
-    r = requests.get(url, headers=HEADERS, timeout=30)
-    r.raise_for_status()
+    # Site ara sıra yanıt vermiyor: 3 kez dene
+    for deneme in range(3):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=30)
+            r.raise_for_status()
+            break
+        except requests.RequestException:
+            if deneme == 2:
+                raise
+            time.sleep(20)
     r.encoding = r.apparent_encoding or "utf-8"
     return BeautifulSoup(r.text, "html.parser")
 
@@ -285,5 +294,28 @@ def main() -> int:
     return 0
 
 
+HATA_ESIGI = 6  # bu kadar ardışık kontrol siteye ulaşamazsa çalıştırma "hatalı" görünür (GitHub mail atar)
+
+
+def hata_sayaci(yeni_deger: int) -> None:
+    if not STATE_FILE.exists():
+        return
+    state = json.loads(STATE_FILE.read_text("utf-8"))
+    state["ust_uste_baglanti_hatasi"] = yeni_deger
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=1), "utf-8")
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        kod = main()
+    except requests.RequestException as e:
+        onceki = 0
+        if STATE_FILE.exists():
+            onceki = json.loads(STATE_FILE.read_text("utf-8")).get("ust_uste_baglanti_hatasi", 0)
+        sayi = onceki + 1
+        hata_sayaci(sayi)
+        print(f"!! Siteye ulaşılamadı ({sayi}. kez üst üste): {e}")
+        # Kısa kesintilerde sessiz kal; uzun sürerse hata ver ki GitHub haber versin
+        sys.exit(1 if sayi >= HATA_ESIGI else 0)
+    hata_sayaci(0)
+    sys.exit(kod)
